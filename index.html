@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monte Carlo Integral</title>
+<!-- The maths is in backend.py and runs in the browser with Pyodide (Python for the web). -->
+<script src="https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.js"></script>
+<link rel="stylesheet" href="lib/katex/katex.min.css">
+<script src="lib/katex/katex.min.js"></script>
+<script src="lib/plotly.min.js"></script>
+
+<style>
+  @font-face { font-family: Roboto; src: url(lib/fonts/roboto-latin-400-normal.woff2) format('woff2'); font-weight: 400; }
+  @font-face { font-family: Roboto; src: url(lib/fonts/roboto-latin-500-normal.woff2) format('woff2'); font-weight: 500; }
+  [hidden] { display: none !important; }
+
+  body { margin: 0; background: #fff; color: #222; font-family: "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { font-size: 30px; margin: 0 0 20px; }
+  h2 { font-size: 20px; margin: 32px 0 12px; }
+
+  .top { display: grid; grid-template-columns: 540px 1fr; gap: 24px; }
+  @media (max-width: 1000px) { .top { grid-template-columns: 1fr; } }
+
+  .panel { background: #f6f8fa; border: 1px solid #d8dee4; border-radius: 8px; padding: 16px; }
+  label { font-size: 13px; color: #555; display: block; margin-bottom: 4px; }
+  input { font: 18px Consolas, monospace; padding: 8px 10px; border: 1px solid #c8d0d8; border-radius: 6px; width: 100%; box-sizing: border-box; background: #fff; }
+  input:focus { outline: 2px solid #a59bf3; outline-offset: -1px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .preview { min-height: 44px; margin: 8px 0 12px; overflow-x: auto; }
+  .error { color: #c0392b; font-size: 14px; margin-top: 10px; }
+
+  /* ---- keypad (like the GeoGebra keyboard) ---- */
+  .keypad { background: #f2f2f5; border-radius: 10px; padding: 8px 10px 10px; font-family: Roboto, "Segoe UI", sans-serif; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+  .tabs button { border: none; background: none; font: 16px Roboto, sans-serif; color: #333; padding: 4px 14px; border-radius: 16px; cursor: pointer; }
+  .tabs button.on { background: #a59bf3; color: #fff; }
+  .blocks { display: grid; grid-template-columns: 4fr 5fr; gap: 16px; }
+  .block { display: grid; gap: 6px; grid-auto-rows: 42px; }
+  #leftKeys { grid-template-columns: repeat(4, 1fr); }
+  #rightKeys { grid-template-columns: repeat(5, 1fr); }
+  .key { border: none; border-radius: 8px; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+         font: 17px Roboto, sans-serif; color: #222; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+  .key:hover { background: #f1efff; }
+  .key:active { box-shadow: none; transform: translateY(1px); }
+  .key.gray { background: #dcdce1; }
+  .key.gray:hover { background: #d0cfe0; }
+  .key:disabled { opacity: 0.35; cursor: default; }
+  .key i { font: italic 20px "Times New Roman", Times, serif; }
+  .key sup, .key sub { font-size: 11px; }
+  .sq { display: inline-block; width: 11px; height: 13px; border: 1.5px dotted #555; vertical-align: middle; }
+  sup .sq { width: 7px; height: 8px; border-width: 1px; vertical-align: top; }
+  .frac { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+  .frac .sq { width: 8px; height: 8px; border-width: 1px; }
+  .frac hr { width: 14px; margin: 0; border: none; border-top: 1.5px solid #333; }
+
+  .buttons { display: flex; gap: 10px; margin-top: 14px; }
+  #run { flex: 1; padding: 12px; font-size: 17px; font-weight: 600; color: #fff; background: #2a5caa; border: none; border-radius: 6px; cursor: pointer; }
+  #run:hover { background: #224b8c; }
+  #mode { width: 90px; font-size: 17px; font-weight: 600; color: #2a5caa; background: #fff; border: 2px solid #2a5caa; border-radius: 6px; cursor: pointer; }
+  #mode:hover { background: #eaf1fb; }
+
+  #plot2d, #plot3d { width: 100%; height: 520px; display: block; }
+
+  .compare { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 620px) { .compare { grid-template-columns: 1fr; } }
+  .card { border: 1px solid #d8dee4; border-radius: 8px; padding: 14px; }
+  .card .name { font-size: 13px; color: #666; }
+  .card .val { font: 600 24px Consolas, monospace; margin-top: 6px; overflow-wrap: anywhere; }
+  .card .sub { font-size: 13px; color: #555; margin-top: 6px; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+
+  .step { border-left: 3px solid #2a5caa; padding: 4px 0 4px 14px; margin-bottom: 14px; }
+  .step.mc { border-color: #c0502a; }
+  .step b { display: block; margin-bottom: 2px; }
+  .step .katex-display { margin: 6px 0; overflow-x: auto; overflow-y: hidden; }
+  .note { font-size: 14px; color: #555; }
+
+  pre { background: #f6f8fa; border: 1px solid #d8dee4; border-radius: 8px; padding: 16px; font: 15px/1.5 Consolas, monospace; overflow-x: auto; margin: 0; }
+  .codehead { display: flex; justify-content: space-between; align-items: center; }
+  .codehead button { font-size: 13px; padding: 4px 10px; border: 1px solid #c8d0d8; border-radius: 6px; background: #fff; cursor: pointer; }
+  .muted { color: #777; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Monte Carlo Estimate - 2D Integral</h1>
+
+  <div class="top">
+    <!-- LEFT: function, keypad, settings -->
+    <div class="panel">
+      <label for="f" id="fLabel">f(x) =</label>
+      <input id="f" class="target" autocomplete="off" spellcheck="false">
+      <div id="preview" class="preview"></div>
+
+      <div class="keypad">
+        <div class="tabs"><button class="on">123</button><button>f(x)</button></div>
+        <div class="blocks"><div class="block" id="leftKeys"></div><div class="block" id="rightKeys"></div></div>
+      </div>
+
+      <div class="row">
+        <div><label for="a">x from a</label><input id="a" class="target"></div>
+        <div><label for="b">x to b</label><input id="b" class="target"></div>
+        <div><label for="n">points n</label><input id="n" class="target" inputmode="numeric"></div>
+      </div>
+      <div class="row" id="yRow" hidden>
+        <div><label for="c">y from c</label><input id="c" class="target"></div>
+        <div><label for="d">y to d</label><input id="d" class="target"></div>
+      </div>
+
+      <div class="buttons"><button id="run">Run</button><button id="mode">3D</button></div>
+      <div id="msg" class="error"></div>
+    </div>
+
+    <!-- RIGHT: the plot (canvas in 2D, Plotly in 3D) -->
+    <div><canvas id="plot2d"></canvas><div id="plot3d" hidden></div></div>
+  </div>
+
+  <h2>Result</h2>
+  <div class="compare">
+    <div class="card"><div class="name" id="exactName">Integral</div><div class="val" id="exactVal">–</div><div class="sub" id="exactSub"></div></div>
+    <div class="card"><div class="name" id="mcName">Monte Carlo</div><div class="val" id="mcVal">–</div><div class="sub" id="mcSub"></div></div>
+    <div class="card"><div class="name">Difference</div><div class="val" id="diffVal">–</div><div class="sub" id="diffSub"></div></div>
+  </div>
+
+  <h2>Steps</h2>
+  <div id="steps" class="muted">Press Run to see the steps.</div>
+
+  <div class="codehead"><h2>Code to draw the Monte Carlo estimate</h2><button id="copy">Copy</button></div>
+  <pre id="code"></pre>
+</main>
+
+<script>
+/* The maths happens in backend.py (Python in the browser). This page only sends the inputs and shows the answer. */
+const $ = id => document.getElementById(id);
+const fmt = v => String(Number(v.toPrecision(10)));       // 10 significant digits
+const COLORS = { 1: '#2a5caa', '-1': '#c0502a', 0: '#bbbbbb' };
+const FIELDS = ['f', 'a', 'b', 'c', 'd', 'n'];
+
+let mode = '2d';           // '2d' or '3d'
+let last = null;           // last answer from the backend (used to redraw)
+const saved = {            // each mode keeps its own inputs
+  '2d': { f: 'x^2', a: '0', b: '2', c: '0', d: '1', n: '1000' },
+  '3d': { f: '4 - x^2 - y^2', a: '-1', b: '1', c: '-1', d: '1', n: '1000' },
+};
+
+/* ---------- 1. Keypad ---------- */
+const SQ = '<span class="sq"></span>';
+const FRAC = `<span class="frac">${SQ}<hr>${SQ}</span>`;
+const ICON = {
+  back:  '<svg width="24" height="17" viewBox="0 0 24 17"><path d="M8 1.5h13.5a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H8L1.5 8.5z" fill="none" stroke="#222" stroke-width="1.6" stroke-linejoin="round"/><path d="M11.5 5.5l6 6m0-6l-6 6" stroke="#222" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  left:  '<svg width="10" height="16" viewBox="0 0 10 16"><path d="M8 2L2 8l6 6" fill="none" stroke="#222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  right: '<svg width="10" height="16" viewBox="0 0 10 16"><path d="M2 2l6 6-6 6" fill="none" stroke="#222" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  enter: '<svg width="20" height="16" viewBox="0 0 20 16"><path d="M18 2v6H3m4-4L3 8l4 4" fill="none" stroke="#222" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+
+// [label, text typed, style]
+const LEFT_KEYS = {
+  '123': [
+    ['<i>x</i>', 'x'], ['<i>y</i>', 'y'], ['<i>π</i>', 'pi'], ['<i>e</i>', 'e'],
+    [SQ + '<sup>2</sup>', '^2'], [SQ + '<sup>' + SQ + '</sup>', '^'], ['√' + SQ, 'sqrt('], ['|' + SQ + '|', 'abs('],
+    ['(', '('], [')', ')'], [FRAC, '/'], ['<i>e</i><sup>' + SQ + '</sup>', 'exp('],
+    ['sin', 'sin('], ['cos', 'cos('], ['tan', 'tan('], ['ln', 'ln('],
+  ],
+  'f(x)': [
+    ['sin', 'sin('], ['cos', 'cos('], ['tan', 'tan('], ['ln', 'ln('],
+    ['sin<sup>−1</sup>', 'asin('], ['cos<sup>−1</sup>', 'acos('], ['tan<sup>−1</sup>', 'atan('], ['log<sub>10</sub>', 'log10('],
+    ['sinh', 'sinh('], ['cosh', 'cosh('], ['tanh', 'tanh('], ['<i>e</i><sup>' + SQ + '</sup>', 'exp('],
+    ['(', '('], [')', ')'], ['|' + SQ + '|', 'abs('], ['√' + SQ, 'sqrt('],
+  ],
+};
+const RIGHT_KEYS = [
+  ['7', '7'], ['8', '8'], ['9', '9'], ['×', '*'], ['÷', '/'],
+  ['4', '4'], ['5', '5'], ['6', '6'], ['+', '+'], ['−', '-'],
+  ['1', '1'], ['2', '2'], ['3', '3'], ['C', 'CLEAR', 'gray'], [ICON.back, 'BACK', 'gray'],
+  ['0', '0'], ['.', '.'], [ICON.left, 'LEFT', 'gray'], [ICON.right, 'RIGHT', 'gray'], [ICON.enter, 'ENTER', 'gray'],
+];
+
+function makeKeys(box, keys) {
+  $(box).innerHTML = '';
+  for (const [label, text, style = ''] of keys) {
+    const key = document.createElement('button');
+    key.className = 'key ' + style;
+    key.innerHTML = label;
+    key.disabled = text === 'y' && mode === '2d';        // y only exists in 3D
+    key.onmousedown = e => e.preventDefault();          // keep the cursor in the input box
+    key.onclick = () => press(text);
+    $(box).appendChild(key);
+  }
+}
+
+let tab = '123';
+function showTab(name) {
+  tab = name;
+  document.querySelectorAll('.tabs button').forEach(t => t.classList.toggle('on', t.textContent === name));
+  makeKeys('leftKeys', LEFT_KEYS[name]);
+}
+document.querySelectorAll('.tabs button').forEach(t => t.onclick = () => showTab(t.textContent));
+makeKeys('rightKeys', RIGHT_KEYS);
+
+let target = $('f');                                    // the input box the keypad types into
+document.querySelectorAll('.target').forEach(el => el.addEventListener('focus', () => target = el));
+
+function press(text) {
+  const el = target;
+  if (text === 'ENTER') return run();
+  const s = el.selectionStart, e = el.selectionEnd;
+  if (text === 'CLEAR') el.value = '';
+  else if (text === 'LEFT') el.setSelectionRange(Math.max(0, s - 1), Math.max(0, s - 1));
+  else if (text === 'RIGHT') el.setSelectionRange(e + 1, e + 1);
+  else if (text === 'BACK') {
+    if (s !== e) el.setRangeText('', s, e, 'end');
+    else if (s > 0) el.setRangeText('', s - 1, s, 'end');
+  }
+  else el.setRangeText(text, s, e, 'end');
+  el.focus();
+  if (text !== 'LEFT' && text !== 'RIGHT') schedulePreview();
+}
+
+/* ---------- 2. Python in the browser (Pyodide) ---------- */
+// Pyodide runs real Python (NumPy, SciPy, SymPy) inside the page; backend.py has all the maths.
+// The first visit downloads about 30 MB, later visits come from the browser cache.
+const python = (async () => {
+  $('msg').textContent = 'Loading Python (the first time takes about 20 seconds)…';
+  try {
+    const py = await loadPyodide();
+    await py.loadPackage(['numpy', 'scipy', 'sympy']);
+    py.runPython(await (await fetch('backend.py')).text());
+    $('msg').textContent = '';
+    return py.globals.get('handle');
+  } catch (err) {
+    throw new Error('Could not load Python: check the internet connection and open the page ' +
+                    'through a web server or its link, not as a file (see README). ' + err.message);
+  }
+})();
+
+async function ask(action) {
+  const data = { mode };
+  FIELDS.forEach(k => data[k] = $(k).value.trim());
+  const handle = await python;
+  await new Promise(r => setTimeout(r, 0));             // let the page show "Running…" before Python starts
+  const answer = JSON.parse(handle(action, JSON.stringify(data)));
+  if (answer.error) throw new Error(answer.error);
+  return answer;
+}
+
+let timer = null, ticket = 0;                           // ticket: ignore answers that arrive too late
+function schedulePreview() { clearTimeout(timer); timer = setTimeout(preview, 250); }
+
+async function preview() {
+  const my = ++ticket;
+  try {
+    const answer = await ask('preview');
+    if (my !== ticket) return;
+    $('msg').textContent = '';
+    showFormula(answer.latex);
+    $('code').textContent = answer.code;
+    last = answer; draw();
+  } catch (err) { if (my === ticket) $('msg').textContent = err.message; }
+}
+
+async function run() {
+  clearTimeout(timer);
+  const my = ++ticket;
+  clearResults();
+  $('run').textContent = 'Running…';
+  try {
+    const answer = await ask('run');
+    if (my === ticket) {
+      $('msg').textContent = '';
+      showFormula(answer.latex);
+      last = answer; draw();
+      showResults(answer);
+    }
+  } catch (err) { if (my === ticket) $('msg').textContent = err.message; }
+  $('run').textContent = 'Run';
+}
+
+/* ---------- 3. Results and steps ---------- */
+const M = t => katex.renderToString(t, { displayMode: true, throwOnError: false });
+const m = t => katex.renderToString(t, { throwOnError: false });
+
+function showFormula(latex) {
+  $('preview').innerHTML = m((mode === '3d' ? 'f(x, y) = ' : 'f(x) = ') + latex);
+}
+
+function clearResults() {
+  for (const id of ['exactVal', 'mcVal', 'diffVal']) $(id).textContent = '–';
+  for (const id of ['exactSub', 'mcSub', 'diffSub']) $(id).textContent = '';
+  $('exactName').textContent = 'Integral';
+  $('mcName').textContent = 'Monte Carlo';
+  $('steps').className = 'muted';
+  $('steps').textContent = 'Press Run to see the steps.';
+}
+
+function showResults(r) {
+  const mc = r.mc, what = mode === '3d' ? 'Volume' : 'Integral';
+  $('exactName').textContent = r.exact ? `${what} (exact formula)` : `${what} (numerical, SciPy)`;
+  $('exactVal').textContent = fmt(r.value);
+  $('exactSub').innerHTML = r.exact ? m('= ' + r.exact) : `estimated error ${r.num_error.toExponential(1)}`;
+
+  $('mcName').textContent = `Monte Carlo (n = ${mc.n})`;
+  $('mcVal').textContent = fmt(mc.estimate);
+  $('mcSub').textContent = `± ${fmt(1.96 * mc.se)}  (95% interval [${fmt(mc.low)}, ${fmt(mc.high)}])`;
+
+  const diff = Math.abs(mc.estimate - r.value);
+  $('diffVal').textContent = fmt(diff) + (r.value !== 0 ? `  (${(100 * diff / Math.abs(r.value)).toFixed(2)}%)` : '');
+  $('diffSub').textContent = mc.se === 0 ? 'no random error (every point scored the same)'
+    : `= ${(diff / mc.se).toFixed(2)} standard errors · ` + (mc.low <= r.value && r.value <= mc.high
+        ? 'inside the 95% interval ✓' : 'outside the 95% interval (this happens in about 1 run out of 20)');
+
+  const list = (steps, cls, title) => steps.map((s, i) => `<div class="step ${cls}"><b>${title}${i + 1}. ${s.title}</b>` +
+    s.math.map(M).join('') + (s.note ? `<div class="note">${s.note}</div>` : '') + '</div>').join('');
+  $('steps').className = '';
+  $('steps').innerHTML = list(r.steps, '', '') + list(r.mcSteps, 'mc', 'Monte Carlo ');
+  $('code').textContent = r.code;
+}
+
+/* ---------- 4. 2D plot (canvas) ---------- */
+function draw2d(plot, mc) {
+  const cv = $('plot2d'), ctx = cv.getContext('2d'), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  // visible range: the curve, the x-axis and the Monte Carlo box
+  const a = plot.x[0], b = plot.x[plot.x.length - 1];
+  let ymin = 0, ymax = 0;
+  for (const v of plot.y) if (v !== null) { ymin = Math.min(ymin, v); ymax = Math.max(ymax, v); }
+  if (mc) { ymin = Math.min(ymin, mc.lo); ymax = Math.max(ymax, mc.hi); }
+  if (ymin === ymax) ymax = 1;
+
+  const L = 55, R = 15, T = 35, B = 30;                 // margins
+  const X = x => L + (x - a) / (b - a) * (W - L - R);
+  const Y = y => H - B - (y - ymin) / (ymax - ymin) * (H - T - B);
+
+  // frame, ticks and the x-axis
+  ctx.font = '12px Segoe UI, sans-serif';
+  ctx.fillStyle = '#666'; ctx.strokeStyle = '#999'; ctx.lineWidth = 1;
+  ctx.strokeRect(L, T, W - L - R, H - T - B);
+  for (let i = 0; i <= 5; i++) {
+    const xv = a + (b - a) * i / 5, yv = ymin + (ymax - ymin) * i / 5;
+    ctx.textAlign = 'center'; ctx.fillText(+xv.toFixed(2), X(xv), H - B + 16);
+    ctx.textAlign = 'right';  ctx.fillText(+yv.toFixed(2), L - 6, Y(yv) + 4);
+  }
+  if (ymin < 0) { ctx.beginPath(); ctx.moveTo(L, Y(0)); ctx.lineTo(W - R, Y(0)); ctx.stroke(); }
+
+  if (!mc) {
+    // before Run: light shading of the area
+    ctx.fillStyle = 'rgba(42, 92, 170, 0.15)';
+    ctx.beginPath(); ctx.moveTo(X(a), Y(0));
+    plot.x.forEach((x, i) => { if (plot.y[i] !== null) ctx.lineTo(X(x), Y(plot.y[i])); });
+    ctx.lineTo(X(b), Y(0)); ctx.fill();
+  } else {
+    // after Run: the random points and the dashed Monte Carlo box
+    mc.x.forEach((x, i) => { ctx.fillStyle = COLORS[mc.score[i]]; ctx.fillRect(X(x) - 1.5, Y(mc.h[i]) - 1.5, 3, 3); });
+    ctx.setLineDash([5, 4]); ctx.strokeStyle = '#555';
+    ctx.strokeRect(X(a), Y(mc.hi), X(b) - X(a), Y(mc.lo) - Y(mc.hi));
+    ctx.setLineDash([]);
+  }
+
+  // the curve
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.beginPath();
+  let pen = false;
+  plot.x.forEach((x, i) => {
+    const v = plot.y[i];
+    if (v === null) { pen = false; return; }
+    pen ? ctx.lineTo(X(x), Y(v)) : ctx.moveTo(X(x), Y(v));
+    pen = true;
+  });
+  ctx.stroke();
+
+  ctx.fillStyle = '#222'; ctx.font = '16px Segoe UI, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(mc ? `n = ${mc.n}     estimate = ${fmt(mc.estimate)}` : 'press Run', (L + W - R) / 2, 22);
+}
+
+/* ---------- 5. 3D plot (Plotly), slowly rotating ---------- */
+let angle = 0.8, hovering = false;
+const eye = () => ({ x: 1.8 * Math.cos(angle), y: 1.8 * Math.sin(angle), z: 0.9 });
+
+function draw3d(plot, mc) {
+  const traces = [{ type: 'surface', x: plot.x, y: plot.y, z: plot.z, opacity: 0.6, showscale: false, name: 'f',
+                    colorscale: [[0, '#d7dcef'], [1, '#6c7bb8']], hoverinfo: 'skip' }];
+  if (mc) {
+    for (const [s, name] of [[1, '+1 (under the surface)'], [-1, '−1 (above it, below 0)'], [0, '0 (outside)']]) {
+      const idx = mc.score.map((v, i) => v === s ? i : -1).filter(i => i >= 0);
+      traces.push({ type: 'scatter3d', mode: 'markers', name, hoverinfo: 'skip',
+                    x: idx.map(i => mc.x[i]), y: idx.map(i => mc.y[i]), z: idx.map(i => mc.h[i]),
+                    marker: { size: 2, color: COLORS[s], opacity: s ? 0.9 : 0.35 } });
+    }
+  }
+  // axis ranges: z always includes 0 (like the x-axis in 2D). A 6% margin keeps the end ticks
+  // away from the corners of the box, where labels of two axes would otherwise overlap.
+  let zlo = 0, zhi = 0;
+  for (const row of plot.z) for (const v of row) if (v !== null) { zlo = Math.min(zlo, v); zhi = Math.max(zhi, v); }
+  if (mc) { zlo = Math.min(zlo, mc.lo); zhi = Math.max(zhi, mc.hi); }
+  if (zlo === zhi) zhi = 1;
+  const padded = (lo, hi) => [lo - 0.06 * (hi - lo), hi + 0.06 * (hi - lo)];
+  const axis = (title, values) => ({ title, range: padded(...values) });
+
+  Plotly.react('plot3d', traces, {
+    margin: { l: 0, r: 0, t: 40, b: 0 }, font: { family: 'Segoe UI, sans-serif', color: '#222' },
+    title: { text: mc ? `n = ${mc.n}     estimate = ${fmt(mc.estimate)}` : 'press Run', y: 0.97 },
+    showlegend: !!mc, legend: { x: 0, y: 1 },
+    scene: { xaxis: axis('x', [plot.x[0], plot.x[plot.x.length - 1]]),
+             yaxis: axis('y', [plot.y[0], plot.y[plot.y.length - 1]]),
+             zaxis: { ...axis('z', [zlo, zhi]), tickfont: { color: '#999' } },   // gray: easier to tell apart from x, y
+             aspectmode: 'cube', camera: { eye: eye() } },
+  }, { displayModeBar: false, responsive: true });
+}
+
+// turn the camera a little every 40 ms, except while the mouse is on the plot (then drag it yourself)
+setInterval(() => {
+  if (mode !== '3d' || hovering || !$('plot3d').data) return;
+  angle += 0.008;
+  Plotly.relayout('plot3d', { 'scene.camera.eye': eye() });
+}, 40);
+$('plot3d').addEventListener('mouseenter', () => hovering = true);
+$('plot3d').addEventListener('mouseleave', () => {
+  const e = $('plot3d').layout?.scene?.camera?.eye;   // keep turning from where you left it
+  if (e) angle = Math.atan2(e.y, e.x);
+  hovering = false;
+});
+
+function draw() {
+  if (!last) return;
+  mode === '3d' ? draw3d(last.plot, last.mc) : draw2d(last.plot, last.mc);
+}
+
+/* ---------- 6. 2D <-> 3D ---------- */
+function setMode(newMode) {
+  FIELDS.forEach(k => saved[mode][k] = $(k).value);    // remember the inputs of this mode
+  mode = newMode;
+  FIELDS.forEach(k => $(k).value = saved[mode][k]);
+  const is3d = mode === '3d';
+  $('mode').textContent = is3d ? '2D' : '3D';
+  $('fLabel').textContent = is3d ? 'f(x, y) =' : 'f(x) =';
+  $('title').textContent = is3d ? 'Monte Carlo Estimate - 3D Volume' : 'Monte Carlo Estimate - 2D Integral';
+  $('yRow').hidden = !is3d;
+  $('plot2d').hidden = is3d;
+  $('plot3d').hidden = !is3d;
+  showTab(tab);                                        // updates the y key
+  last = null; clearResults();
+  $('preview').innerHTML = ''; $('msg').textContent = '';
+  preview();
+}
+
+$('mode').onclick = () => setMode(mode === '2d' ? '3d' : '2d');
+$('run').onclick = run;
+FIELDS.forEach(k => {
+  $(k).addEventListener('input', schedulePreview);
+  $(k).addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
+});
+$('copy').onclick = () => navigator.clipboard.writeText($('code').textContent);
+window.addEventListener('resize', () => mode === '2d' && draw());
+
+FIELDS.forEach(k => $(k).value = saved['2d'][k]);
+showTab('123');
+preview();
+</script>
+</body>
+</html>
