@@ -4,8 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Monte Carlo Integral</title>
-<!-- The maths is in backend.py and runs in the browser with Pyodide (Python for the web). -->
-<script src="https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.js"></script>
+<!-- The maths is in backend.py and runs in the browser with Pyodide (Python for the web), see worker.js. -->
 <link rel="stylesheet" href="lib/katex/katex.min.css">
 <script src="lib/katex/katex.min.js"></script>
 <script src="lib/plotly.min.js"></script>
@@ -58,6 +57,14 @@
   .buttons { display: flex; gap: 10px; margin-top: 14px; }
   #run { flex: 1; padding: 12px; font-size: 17px; font-weight: 600; color: #fff; background: #2a5caa; border: none; border-radius: 6px; cursor: pointer; }
   #run:hover { background: #224b8c; }
+  #run:disabled { background: #9db0cf; cursor: not-allowed; }
+
+  #loading { position: fixed; inset: 0; z-index: 10; background: #fff; display: flex; flex-direction: column;
+             align-items: center; justify-content: center; text-align: center; padding: 16px; font-size: 18px; }
+  #loading p { margin: 6px 0; }
+  .spinner { width: 48px; height: 48px; margin-bottom: 14px; border: 5px solid #d8dee4; border-top-color: #2a5caa;
+             border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   #mode { width: 90px; font-size: 17px; font-weight: 600; color: #2a5caa; background: #fff; border: 2px solid #2a5caa; border-radius: 6px; cursor: pointer; }
   #mode:hover { background: #eaf1fb; }
 
@@ -83,6 +90,13 @@
 </style>
 </head>
 <body>
+<!-- Loading screen: covers the page until Python is ready (removed in section 2 of the script) -->
+<div id="loading">
+  <div class="spinner"></div>
+  <p id="loadText">Loading Python…</p>
+  <p class="muted">The first visit takes about 20 seconds, later visits are faster.</p>
+</div>
+
 <main>
   <h1 id="title">Monte Carlo Estimate - 2D Integral</h1>
 
@@ -218,30 +232,56 @@ function press(text) {
 }
 
 /* ---------- 2. Python in the browser (Pyodide) ---------- */
-// Pyodide runs real Python (NumPy, SciPy, SymPy) inside the page; backend.py has all the maths.
+// Pyodide runs real Python (NumPy, SciPy, SymPy) in worker.js, a background thread; backend.py has all the maths.
 // The first visit downloads about 30 MB, later visits come from the browser cache.
-const python = (async () => {
-  $('msg').textContent = 'Loading Python (the first time takes about 20 seconds)…';
-  try {
-    const py = await loadPyodide();
-    await py.loadPackage(['numpy', 'scipy', 'sympy']);
-    py.runPython(await (await fetch('backend.py')).text());
-    $('msg').textContent = '';
-    return py.globals.get('handle');
-  } catch (err) {
-    throw new Error('Could not load Python: check the internet connection and open the page ' +
-                    'through a web server or its link, not as a file (see README). ' + err.message);
-  }
-})();
+const TIME_LIMIT = 8000;            // ms. SymPy can take minutes on some integrals: then we stop it
+let worker, ready, waiting = {}, lastId = 0;
 
-async function ask(action) {
-  const data = { mode };
+function startPython() {
+  worker = new Worker('worker.js', { type: 'module' });
+  waiting = {};
+  ready = new Promise((resolve, reject) => {
+    worker.onmessage = (event) => {
+      const m = event.data;
+      if (m.loading) $('loadText').textContent = m.loading;
+      else if (m.ready) resolve();
+      else if (m.failed) reject(new Error(m.failed));
+      else { waiting[m.id](m.answer); delete waiting[m.id]; }   // an answer from backend.py
+    };
+    worker.onerror = (event) => reject(new Error(event.message));   // e.g. no internet
+  });
+}
+
+startPython();
+ready.then(() => $('loading').remove(),                // ready: hide the loading screen
+           () => {
+             $('loadText').textContent = 'Could not load Python: check the internet connection and open the page ' +
+                                         'through a web server or its link, not as a file (see README).';
+             document.querySelector('.spinner').remove();
+           });
+
+async function ask(action, extra = {}) {
+  const data = { mode, ...extra };
   FIELDS.forEach(k => data[k] = $(k).value.trim());
-  const handle = await python;
-  await new Promise(r => setTimeout(r, 0));             // let the page show "Running…" before Python starts
-  const answer = JSON.parse(handle(action, JSON.stringify(data)));
+  await ready;
+  const id = ++lastId;
+  const reply = new Promise(resolve => waiting[id] = resolve);
+  worker.postMessage({ id, action, text: JSON.stringify(data) });
+  const answer = JSON.parse(await reply);
   if (answer.error) throw new Error(answer.error);
   return answer;
+}
+
+// Run with a time limit: if Python takes too long, stop it, start it again (a few seconds,
+// the files are cached) and ask once more without the exact SymPy integral.
+async function askRun() {
+  const tooLong = new Promise(resolve => setTimeout(() => resolve('too long'), TIME_LIMIT));
+  const answer = await Promise.race([ask('run'), tooLong]);
+  if (answer !== 'too long') return answer;
+  $('msg').textContent = 'SymPy is taking too long: restarting Python to use the numerical value…';
+  worker.terminate();
+  startPython();
+  return ask('run', { exact: false });
 }
 
 let timer = null, ticket = 0;                           // ticket: ignore answers that arrive too late
@@ -252,20 +292,25 @@ async function preview() {
   try {
     const answer = await ask('preview');
     if (my !== ticket) return;
-    $('msg').textContent = '';
+    $('msg').textContent = answer.problem || '';         // e.g. limits outside the domain of f
+    $('run').disabled = Boolean(answer.problem);
     showFormula(answer.latex);
     $('code').textContent = answer.code;
     last = answer; draw();
-  } catch (err) { if (my === ticket) $('msg').textContent = err.message; }
+  } catch (err) {
+    if (my === ticket) { $('msg').textContent = err.message; $('run').disabled = true; }
+  }
 }
 
 async function run() {
+  if ($('run').disabled) return;                        // the ↵ key also runs: same rule as the button
   clearTimeout(timer);
   const my = ++ticket;
   clearResults();
   $('run').textContent = 'Running…';
+  $('run').disabled = true;                             // one run at a time
   try {
-    const answer = await ask('run');
+    const answer = await askRun();
     if (my === ticket) {
       $('msg').textContent = '';
       showFormula(answer.latex);
@@ -274,6 +319,7 @@ async function run() {
     }
   } catch (err) { if (my === ticket) $('msg').textContent = err.message; }
   $('run').textContent = 'Run';
+  $('run').disabled = false;
 }
 
 /* ---------- 3. Results and steps ---------- */

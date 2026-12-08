@@ -31,6 +31,8 @@ NAMES = {'x': x, 'y': y, 'e': sp.E, 'pi': sp.pi, 'ln': sp.log, 'log10': lambda t
 RULES = standard_transformations + (implicit_multiplication_application, convert_xor, rationalize)   # "2x", "^", 0.5 -> 1/2
 ALLOWED = {'x', 'y', 'e', 'pi', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh',
            'exp', 'ln', 'log', 'log10', 'sqrt', 'abs'}
+MIN_N, MAX_N = 10, 100_000      # points: enough for a good estimate, few enough for the browser
+MAX_LIMIT = 1000                # limits further out only give overflow (e.g. exp(5000))
 
 
 def parse(text):
@@ -56,13 +58,15 @@ def read_inputs(data):
     limits = [parse(data[k]) for k in ('abcd' if is3d else 'ab')]
     if not all(v.is_number and v.is_real for v in limits):
         raise ValueError('the limits must be real numbers')
+    if any(abs(v) > MAX_LIMIT for v in limits):
+        raise ValueError(f'keep the limits between -{MAX_LIMIT} and {MAX_LIMIT}')
     if limits[1] <= limits[0] or (is3d and limits[3] <= limits[2]):
         raise ValueError('each upper limit must be larger than the lower limit')
 
-    n = int(data['n'])
-    if not 2 <= n <= 1_000_000:
-        raise ValueError('n must be between 2 and 1,000,000')
-    return is3d, f, limits, n
+    n = str(data['n']).replace(',', '').replace(' ', '')
+    if not n.isdigit() or not MIN_N <= int(n) <= MAX_N:
+        raise ValueError(f'the number of points n must be a whole number from {MIN_N} to {MAX_N:,}')
+    return is3d, f, limits, int(n)
 
 
 def region(limits):
@@ -83,14 +87,25 @@ def numpy_function(f):
 
 # ---------------------------------------------------------------- 2. checks + numerical integral
 
-def check_finite(fn, limits, is3d):
-    """The integral only exists in the normal sense if f is finite on the whole region."""
+def domain_problem(fn, limits, is3d):
+    """Checks f on a fine grid of the region. Returns a message if the region is not inside
+    the domain of f (NaN, e.g. ln(-1)) or f blows up there (inf, e.g. 1/0), otherwise None."""
     a, b, c, d = region(limits)
     X, Y = np.meshgrid(np.linspace(a, b, 201 if is3d else 2001), np.linspace(c, d, 201 if is3d else 1))
-    bad = ~np.isfinite(fn(X, Y))
-    if bad.any():
-        where = f'x = {X[bad][0]:.4g}' + (f', y = {Y[bad][0]:.4g}' if is3d else '')
-        raise ValueError(f'f is not a finite real number at {where}, so the integral is improper or does not exist.')
+    F = fn(X, Y)
+    for bad, why in [(np.isnan(F), 'is outside the domain of f (f is not a real number there)'),
+                     (np.isinf(F), 'is where f goes to infinity')]:
+        if bad.any():
+            where = f'x = {X[bad][0]:.4g}' + (f', y = {Y[bad][0]:.4g}' if is3d else '')
+            return f'{where} {why}: choose limits where f is defined and finite.'
+    return None
+
+
+def check_finite(fn, limits, is3d):
+    """The integral only exists in the normal sense if f is finite on the whole region."""
+    problem = domain_problem(fn, limits, is3d)
+    if problem:
+        raise ValueError(problem)
 
 
 def numerical(fn, limits, is3d):
@@ -297,10 +312,11 @@ plt.show()"""
 # ---------------------------------------------------------------- 6. the two requests from the page
 
 def preview(data):
-    """While typing: the formula in LaTeX and the curve/surface to draw."""
+    """While typing: the formula in LaTeX, the curve/surface to draw, and any problem with the limits."""
     is3d, f, limits, n = read_inputs(data)
     fn = numpy_function(f)
-    return {'latex': L(f), 'plot': plot_data(fn, limits, is3d), 'code': python_code(f, limits, n, is3d)}
+    return {'latex': L(f), 'plot': plot_data(fn, limits, is3d), 'code': python_code(f, limits, n, is3d),
+            'problem': domain_problem(fn, limits, is3d)}
 
 
 def run(data):
@@ -310,7 +326,10 @@ def run(data):
     check_finite(fn, limits, is3d)
     num, num_error = numerical(fn, limits, is3d)
 
-    exact, steps = exact_3d(f, *limits) if is3d else exact_2d(f, *limits)
+    if data.get('exact', True):
+        exact, steps = exact_3d(f, *limits) if is3d else exact_2d(f, *limits)
+    else:                                                        # the page stopped SymPy (time limit)
+        exact, steps = None, [step('No exact formula', note='SymPy took too long on this integral, so it was stopped.')]
     if exact is not None and abs(float(exact) - num) > 1e-6 * (1 + abs(num)) + 10 * num_error:
         steps.append(step('⚠ The exact value does not agree with SciPy', note='so the numerical value is used.'))
         exact = None

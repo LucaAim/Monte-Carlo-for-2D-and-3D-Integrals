@@ -49,12 +49,17 @@ pip install -r requirements.txt
 | File | What it does |
 |---|---|
 | `backend.py` | the maths: SymPy (exact integral + steps), SciPy (numerical check), NumPy (Monte Carlo); runs in the browser via Pyodide |
-| `index.html` | the page: keypad, 2D plot (canvas), 3D plot (Plotly), results and steps (KaTeX); loads Pyodide and calls `backend.py` |
+| `worker.js` | loads Pyodide and `backend.py` in a Web Worker (a background thread), so the page never freezes |
+| `index.html` | the page: loading screen, keypad, 2D plot (canvas), 3D plot (Plotly), results and steps (KaTeX); sends the inputs to `worker.js` |
 | `lib/` | the JavaScript libraries and fonts (see `lib/THIRD_PARTY_LICENSES.md`) |
 
 **Exact value.** SymPy finds the antiderivative F and uses F(b) − F(a) (in 3D: first x, then y).
 The result is always checked against SciPy's numerical integration.
-If f is not finite somewhere on the region, the integral is improper and the app says so.
+If SymPy needs more than 8 seconds, the page stops Python, restarts it and uses SciPy's value instead.
+
+**Input checks.** While you type, the app checks that the whole region is inside the domain of f
+(e.g. no ln(x) for x ≤ 0) and that f stays finite there (e.g. no 1/x across 0); otherwise Run is off
+and a message says where the problem is. Limits must lie in [−1000, 1000] and n in 10 … 100,000.
 
 **Monte Carlo (hit or miss).** Random points are thrown into a box that contains the graph.
 Each point scores +1 (under the curve, above 0), −1 (above the curve, below 0) or 0.
